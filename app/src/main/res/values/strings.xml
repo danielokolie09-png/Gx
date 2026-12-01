@@ -1,0 +1,63 @@
+<resources>
+    <string name="app_name">GMX Schematic</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="import_schematic">Import schematic</string>
+    <string name="layer_label_format">Layer %1$d / %2$d</string>
+    <string name="layer_up_desc">Next layer up</string>
+    <string name="layer_down_desc">Previous layer down</string>
+    <string name="reset_zoom_desc">Reset zoom and pan</string>
+    <string name="launch_overlay_desc">Open floating overlay</string>
+    <string name="empty_home_title">No schematic loaded</string>
+    <string name="empty_home_subtitle">Import a .mcstructure, .litematic, .schem, .schematic, or .nbt file to inspect it layer by layer.</string>
+    <string name="texture_pack_tip">Tip: Import a Bedrock resource pack (.zip or .mcpack) in Settings for block textures.</string>
+    <string name="importing_schematic">Converting schematic…</string>
+    <string name="rendering_layer">Rendering layer…</string>
+
+    <!-- Library -->
+    <string name="library_title">Schematic Library</string>
+    <string name="library_empty_title">Your library is empty</string>
+    <string name="library_empty_subtitle">Imported schematics are saved offline on your phone so you can reopen them anytime.</string>
+    <string name="delete_schematic_desc">Delete schematic</string>
+    <string name="delete_dialog_title">Delete schematic?</string>
+    <string name="delete_dialog_message">Remove \"%1$s\" and its cached layer images from this device?</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="section_textures">Texture Pack</string>
+    <string name="texture_pack_none">None imported (using block colors)</string>
+    <string name="texture_pack_import_btn">Import pack</string>
+    <string name="texture_pack_swap_btn">Swap pack</string>
+    <string name="importing_textures">Extracting textures…</string>
+    <string name="section_overlay">Floating Viewer</string>
+    <string name="overlay_title">Display over other apps</string>
+    <string name="overlay_subtitle">Float the current layer over Minecraft while building</string>
+    <string name="overlay_launch_now">Show floating overlay now</string>
+    <string name="overlay_stop_now">Hide floating overlay</string>
+    <string name="section_appearance">Appearance</string>
+    <string name="app_theme_label">App theme</string>
+    <string name="theme_white">White</string>
+    <string name="theme_black">Black</string>
+    <string name="theme_grid">Grid</string>
+    <string name="theme_dark_green">Dark green</string>
+    <string name="section_rendering">Layer Rendering</string>
+    <string name="block_size_label">Layer image size / zoom</string>
+    <string name="block_grid_label">Block grid</string>
+    <string name="block_grid_subtitle">Draw grid lines over each layer image</string>
+    <string name="section_storage">Storage</string>
+    <string name="clear_cache_btn">Clear cache</string>
+    <string name="clear_cache_subtitle">Free up storage used by rendered layer images</string>
+    <string name="cache_cleared_msg">Rendered layer cache cleared</string>
+
+    <!-- Overlay -->
+    <string name="overlay_notification_channel">Floating Schematic Overlay</string>
+    <string name="overlay_notification_title">GMX Schematic Overlay Active</string>
+    <string name="overlay_notification_text">Viewing layer controls over other apps</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "GMX Schematic",
+  "description": "Offline Minecraft Bedrock schematic and structure layer-by-layer viewer with custom texture pack support and floating overlay mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
