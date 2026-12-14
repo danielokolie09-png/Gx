@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.FolderZip
@@ -76,6 +77,8 @@ fun SettingsScreen(
     onImportTexturePackClick: () -> Unit,
     onOverlayToggleChanged: (Boolean) -> Unit,
     onToggleOverlayNow: () -> Unit,
+    onHomeAnimationChanged: (Boolean) -> Unit,
+    onOverlayAnimationChanged: (Boolean) -> Unit,
     onThemeSelected: (AppThemeMode) -> Unit,
     onBlockSizeChanged: (Int) -> Unit,
     onShowGridChanged: (Boolean) -> Unit,
@@ -223,7 +226,63 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. App Theme (White, Black, Grid, Dark green)
+            // 3. Character Animations
+            SettingsSectionCard(
+                icon = Icons.Rounded.Animation,
+                title = stringResource(R.string.section_animations)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.home_anim_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.home_anim_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.homeAnimationEnabled,
+                        onCheckedChange = onHomeAnimationChanged,
+                        modifier = Modifier.testTag("home_animation_switch")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.overlay_anim_title),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.overlay_anim_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = prefs.overlayAnimationEnabled,
+                        onCheckedChange = onOverlayAnimationChanged,
+                        modifier = Modifier.testTag("overlay_animation_switch")
+                    )
+                }
+            }
+
+            // 4. App Theme (White, Black, Grid, Dark green)
             SettingsSectionCard(
                 icon = Icons.Rounded.Palette,
                 title = stringResource(R.string.section_appearance)

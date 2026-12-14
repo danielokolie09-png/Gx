@@ -1,7 +1,6 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
@@ -10,6 +9,7 @@ import com.example.GmxSchematicApp
 import com.example.data.SchematicRepository
 import com.example.data.db.SchematicEntity
 import com.example.data.prefs.UserPreferences
+import com.example.minecraft.render.VoxelMeshData
 import com.example.overlay.OverlayStateBus
 import com.example.overlay.SchematicOverlayService
 import com.example.ui.theme.AppThemeMode
@@ -26,7 +26,8 @@ data class MainUiState(
     val librarySchematics: List<SchematicEntity> = emptyList(),
     val activeSchematic: SchematicEntity? = null,
     val currentLayer: Int = 0,
-    val renderedLayerBitmap: Bitmap? = null,
+    val isLayerByLayerMode: Boolean = true,
+    val mesh3DData: VoxelMeshData? = null,
     val isImportingSchematic: Boolean = false,
     val schematicProgress: Float = 0f,
     val schematicProgressLabel: String = "",
@@ -50,8 +51,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private var renderJob: Job? = null
-    private var lastRenderKey: String? = null
+    private val isLayerModeFlow = MutableStateFlow(true)
+    private var meshJob: Job? = null
+    private var lastMeshKey: String? = null
 
     init {
         observeData()
@@ -63,10 +65,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             combine(
                 repository.preferences,
                 repository.librarySchematics,
-                OverlayStateBus.isOverlayRunning
-            ) { prefs, list, overlayRunning ->
-                Triple(prefs, list, overlayRunning)
-            }.collect { (prefs, list, overlayRunning) ->
+                OverlayStateBus.isOverlayRunning,
+                isLayerModeFlow
+            ) { prefs, list, overlayRunning, layerMode ->
+                Quad(prefs, list, overlayRunning, layerMode)
+            }.collect { (prefs, list, overlayRunning, layerMode) ->
                 val active = prefs.activeSchematicId?.let { id ->
                     list.firstOrNull { it.id == id }
                 }
@@ -82,46 +85,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         librarySchematics = list,
                         activeSchematic = active,
                         currentLayer = clampedLayer,
+                        isLayerByLayerMode = layerMode,
                         isOverlayRunning = overlayRunning
                     )
                 }
 
                 if (active != null) {
-                    val renderKey = "${active.id}_${clampedLayer}_${prefs.blockSizePx}_${prefs.showBlockGrid}_${prefs.texturePackVersion}"
-                    if (renderKey != lastRenderKey) {
-                        lastRenderKey = renderKey
-                        renderLayerInternal(active, clampedLayer, prefs)
+                    val effectiveLayerPart = if (layerMode) clampedLayer else -1
+                    val meshKey = "${active.id}_${layerMode}_${effectiveLayerPart}_${prefs.texturePackVersion}"
+                    if (meshKey != lastMeshKey) {
+                        lastMeshKey = meshKey
+                        buildMeshInternal(active, layerMode, clampedLayer)
                     }
                 } else {
-                    lastRenderKey = null
-                    _uiState.update { it.copy(renderedLayerBitmap = null, isRenderingLayer = false) }
+                    lastMeshKey = null
+                    _uiState.update { it.copy(mesh3DData = null, isRenderingLayer = false) }
                 }
             }
         }
     }
 
-    private fun renderLayerInternal(
+    private fun buildMeshInternal(
         schematic: SchematicEntity,
-        layer: Int,
-        prefs: UserPreferences
+        singleLayerOnly: Boolean,
+        layer: Int
     ) {
-        renderJob?.cancel()
-        renderJob = viewModelScope.launch {
+        meshJob?.cancel()
+        meshJob = viewModelScope.launch {
             _uiState.update { it.copy(isRenderingLayer = true) }
             try {
-                val bmp = repository.renderLayerForSchematic(schematic, layer, prefs)
+                val mesh = repository.build3DMeshForSchematic(
+                    schematic = schematic,
+                    singleLayerOnly = singleLayerOnly,
+                    layerIndex = layer
+                )
                 _uiState.update {
                     it.copy(
-                        renderedLayerBitmap = bmp,
+                        mesh3DData = mesh,
                         isRenderingLayer = false
                     )
                 }
-                refreshCacheSize()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isRenderingLayer = false,
-                        errorMessage = e.message ?: "Failed to render layer"
+                        errorMessage = e.message ?: "Failed to build 3D mesh"
                     )
                 }
             }
@@ -148,6 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+                lastMeshKey = null
                 _uiState.update {
                     it.copy(
                         isImportingSchematic = false,
@@ -189,7 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                lastRenderKey = null
+                lastMeshKey = null
                 _uiState.update {
                     it.copy(
                         isImportingTextures = false,
@@ -212,8 +221,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLayerByLayerMode(enabled: Boolean) {
+        isLayerModeFlow.value = enabled
+    }
+
     fun stepLayer(delta: Int) {
         val schematic = _uiState.value.activeSchematic ?: return
+        if (!isLayerModeFlow.value) {
+            isLayerModeFlow.value = true
+        }
         val maxLayer = (schematic.height - 1).coerceAtLeast(0)
         val next = (_uiState.value.currentLayer + delta).coerceIn(0, maxLayer)
         if (next == _uiState.value.currentLayer) return
@@ -224,7 +240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openFromLibrary(schematic: SchematicEntity) {
         viewModelScope.launch {
-            lastRenderKey = null
+            lastMeshKey = null
             repository.selectActiveSchematic(schematic)
         }
     }
@@ -252,6 +268,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowBlockGrid(show: Boolean) {
         viewModelScope.launch {
             repository.prefsRepo.setShowBlockGrid(show)
+        }
+    }
+
+    fun setHomeAnimationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.prefsRepo.setHomeAnimationEnabled(enabled)
+        }
+    }
+
+    fun setOverlayAnimationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.prefsRepo.setOverlayAnimationEnabled(enabled)
         }
     }
 
@@ -297,13 +325,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCache() {
         viewModelScope.launch {
             repository.clearRenderCache()
-            lastRenderKey = null
+            lastMeshKey = null
             refreshCacheSize()
             _uiState.update { it.copy(statusMessage = "Rendered layer cache cleared") }
-            // Re-render current active layer if one is open
             val active = _uiState.value.activeSchematic
             if (active != null) {
-                renderLayerInternal(active, _uiState.value.currentLayer, _uiState.value.preferences)
+                buildMeshInternal(active, _uiState.value.isLayerByLayerMode, _uiState.value.currentLayer)
             }
         }
     }
@@ -318,4 +345,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissMessages() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

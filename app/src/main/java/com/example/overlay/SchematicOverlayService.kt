@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -74,10 +75,12 @@ class SchematicOverlayService : Service() {
     private lateinit var contentContainer: LinearLayout
     private lateinit var collapseBtn: ImageButton
     private lateinit var opacityBtn: TextView
+    private lateinit var characterView: GmxOverlayCharacterView
 
     private var currentSchematic: SchematicEntity? = null
     private var currentLayer: Int = 0
     private var isCollapsed = false
+    private var overlayAnimPrefEnabled = true
     private var opacityLevel = 0 // 0=100%, 1=80%, 2=55%
     private var renderJob: Job? = null
 
@@ -252,6 +255,7 @@ class SchematicOverlayService : Service() {
             setOnClickListener {
                 isCollapsed = !isCollapsed
                 contentContainer.visibility = if (isCollapsed) View.GONE else View.VISIBLE
+                characterView.setAnimationEnabled(overlayAnimPrefEnabled && !isCollapsed)
                 setImageResource(
                     if (isCollapsed) android.R.drawable.arrow_down_float
                     else android.R.drawable.arrow_up_float
@@ -305,15 +309,35 @@ class SchematicOverlayService : Service() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
 
-        layerImage = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
+        val previewFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(190)
             )
+            clipChildren = true
+            clipToPadding = true
+        }
+
+        layerImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
             setBackgroundColor(Color.parseColor("#18261E"))
         }
+
+        characterView = GmxOverlayCharacterView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                dp(46),
+                dp(66),
+                Gravity.BOTTOM or Gravity.END
+            )
+        }
+
+        previewFrame.addView(layerImage)
+        previewFrame.addView(characterView)
 
         val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -359,7 +383,7 @@ class SchematicOverlayService : Service() {
         controlsRow.addView(layerText)
         controlsRow.addView(upBtn)
 
-        contentContainer.addView(layerImage)
+        contentContainer.addView(previewFrame)
         contentContainer.addView(controlsRow)
 
         root.addView(header)
@@ -373,6 +397,9 @@ class SchematicOverlayService : Service() {
         val repo = (application as GmxSchematicApp).repository
         serviceScope.launch {
             repo.preferences.collectLatest { prefs ->
+                overlayAnimPrefEnabled = prefs.overlayAnimationEnabled
+                characterView.setAnimationEnabled(overlayAnimPrefEnabled && !isCollapsed)
+
                 val id = prefs.activeSchematicId
                 if (id == null) {
                     currentSchematic = null

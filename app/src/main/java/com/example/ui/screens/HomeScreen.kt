@@ -1,12 +1,9 @@
 package com.example.ui.screens
 
-import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -48,19 +44,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -70,6 +61,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.minecraft.render.Schematic3DView
+import com.example.minecraft.render.VoxelMeshData
+import com.example.ui.components.HomeBuildingCharacterStage
 import com.example.ui.theme.GmxDarkGreen
 import com.example.ui.theme.LocalGmxColors
 import com.example.viewmodel.MainUiState
@@ -81,6 +75,7 @@ fun HomeScreen(
     uiState: MainUiState,
     onImportSchematicClick: () -> Unit,
     onStepLayer: (Int) -> Unit,
+    onSetLayerByLayerMode: (Boolean) -> Unit,
     onToggleOverlay: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -160,14 +155,14 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Progress indicator while converting a schematic
             AnimatedVisibility(visible = uiState.isImportingSchematic) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 10.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
@@ -193,7 +188,7 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Layer image viewer (occupies main flexible space)
+            // 3. 3D Minecraft Schematic Viewer (occupies main flexible space)
             val schematic = uiState.activeSchematic
             Box(
                 modifier = Modifier
@@ -204,20 +199,24 @@ fun HomeScreen(
                 if (schematic == null) {
                     EmptySchematicViewerCard(
                         hasTexturePack = uiState.preferences.texturePackName != null,
-                        onImportClick = onImportSchematicClick
+                        homeAnimationEnabled = uiState.preferences.homeAnimationEnabled
                     )
                 } else {
-                    InteractiveLayerCanvas(
+                    Interactive3DSchematicCard(
                         schematicName = schematic.fileName,
                         dimensionsText = "${schematic.width}×${schematic.height}×${schematic.length}",
-                        bitmap = uiState.renderedLayerBitmap,
-                        isRendering = uiState.isRenderingLayer,
-                        blockSizeSettingPx = uiState.preferences.blockSizePx
+                        meshData = uiState.mesh3DData,
+                        isBuildingMesh = uiState.isRenderingLayer,
+                        isLayerByLayerMode = uiState.isLayerByLayerMode,
+                        showGrid = uiState.preferences.showBlockGrid,
+                        blockSizeSettingPx = uiState.preferences.blockSizePx,
+                        homeAnimationEnabled = uiState.preferences.homeAnimationEnabled,
+                        onSetLayerByLayerMode = onSetLayerByLayerMode
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             // 4. Layer arrows with the layer number
             if (schematic != null) {
@@ -240,7 +239,7 @@ fun HomeScreen(
                     ) {
                         FilledTonalIconButton(
                             onClick = { onStepLayer(-1) },
-                            enabled = uiState.currentLayer > 0,
+                            enabled = uiState.currentLayer > 0 || !uiState.isLayerByLayerMode,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -262,7 +261,11 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
                             Text(
-                                text = stringResource(R.string.layer_label_format, displayLayer, totalLayers),
+                                text = if (uiState.isLayerByLayerMode) {
+                                    stringResource(R.string.layer_label_format, displayLayer, totalLayers)
+                                } else {
+                                    "Full 3D ($totalLayers layers)"
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = MaterialTheme.typography.labelMedium.fontFamily
                                 ),
@@ -271,7 +274,11 @@ fun HomeScreen(
                                 modifier = Modifier.testTag("layer_label")
                             )
                             Text(
-                                text = "Y = ${uiState.currentLayer} · ${schematic.width}×${schematic.length}",
+                                text = if (uiState.isLayerByLayerMode) {
+                                    "Y = ${uiState.currentLayer} · ${schematic.width}×${schematic.length}"
+                                } else {
+                                    "Drag to rotate · Pinch to zoom"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -279,7 +286,7 @@ fun HomeScreen(
 
                         FilledTonalIconButton(
                             onClick = { onStepLayer(1) },
-                            enabled = uiState.currentLayer < totalLayers - 1,
+                            enabled = uiState.currentLayer < totalLayers - 1 || !uiState.isLayerByLayerMode,
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -298,7 +305,6 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Keep layout grounded and balanced when no schematic is loaded
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
@@ -332,19 +338,22 @@ fun HomeScreen(
 }
 
 @Composable
-private fun InteractiveLayerCanvas(
+private fun Interactive3DSchematicCard(
     schematicName: String,
     dimensionsText: String,
-    bitmap: Bitmap?,
-    isRendering: Boolean,
-    blockSizeSettingPx: Int
+    meshData: VoxelMeshData?,
+    isBuildingMesh: Boolean,
+    isLayerByLayerMode: Boolean,
+    showGrid: Boolean,
+    blockSizeSettingPx: Int,
+    homeAnimationEnabled: Boolean,
+    onSetLayerByLayerMode: (Boolean) -> Unit
 ) {
-    val baseSettingScale = remember(blockSizeSettingPx) {
-        (blockSizeSettingPx / 16f).coerceIn(0.5f, 2.0f)
-    }
-    var userZoom by remember(schematicName) { mutableFloatStateOf(1f) }
-    var panOffset by remember(schematicName) { mutableStateOf(Offset.Zero) }
-    val effectiveScale = (userZoom * baseSettingScale).coerceIn(0.4f, 12f)
+    var zoomRatio by remember(schematicName) { mutableFloatStateOf(1f) }
+    var hasCustomCamera by remember(schematicName) { mutableStateOf(false) }
+    var resetSignal by remember { mutableIntStateOf(0) }
+
+    val canvasBg = MaterialTheme.colorScheme.surface
 
     Card(
         modifier = Modifier
@@ -352,126 +361,146 @@ private fun InteractiveLayerCanvas(
             .testTag("layer_viewer_card"),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
         ),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextZoom = (userZoom * zoom).coerceIn(0.4f, 8f)
-                        userZoom = nextZoom
-                        panOffset += pan
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            userZoom = 1f
-                            panOffset = Offset.Zero
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            if (bitmap != null && !bitmap.isRecycled) {
-                val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = "Rendered schematic layer for $schematicName",
-                    contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.None,
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 3D viewport area
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                Schematic3DView(
+                    meshData = meshData,
+                    showGrid = showGrid,
+                    backgroundColor = canvasBg,
+                    blockSizeSettingPx = blockSizeSettingPx,
+                    resetCameraSignal = resetSignal,
+                    onCameraUpdated = { zoom, modified ->
+                        zoomRatio = zoom
+                        hasCustomCamera = modified
+                    },
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp)
-                        .graphicsLayer {
-                            scaleX = effectiveScale
-                            scaleY = effectiveScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
-                        }
+                        .testTag("schematic_3d_surface")
                 )
-            }
 
-            if (isRendering) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                    tonalElevation = 4.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (isBuildingMesh) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        tonalElevation = 4.dp,
+                        modifier = Modifier.align(Alignment.Center)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.rendering_layer),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.rendering_layer),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
-            }
 
-            // Top overlay metadata bar inside canvas
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
+                // Top HUD overlay inside 3D viewer: file badge + Layer/Full 3D toggle + zoom/reset
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "$schematicName · $dimensionsText",
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .widthIn(max = 220.dp)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
                     ) {
                         Text(
-                            text = "${(effectiveScale * 100).roundToInt()}%",
+                            text = "$schematicName · $dimensionsText",
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier
+                                .widthIn(max = 145.dp)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     }
-                    if (userZoom != 1f || panOffset != Offset.Zero) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        FilledTonalIconButton(
-                            onClick = {
-                                userZoom = 1f
-                                panOffset = Offset.Zero
-                            },
-                            modifier = Modifier.size(48.dp)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Layer vs Full 3D mode switch
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CenterFocusStrong,
-                                contentDescription = stringResource(R.string.reset_zoom_desc),
-                                modifier = Modifier.size(18.dp)
+                            Row(modifier = Modifier.padding(2.dp)) {
+                                ModePillButton(
+                                    label = stringResource(R.string.view_mode_layer),
+                                    selected = isLayerByLayerMode,
+                                    onClick = { onSetLayerByLayerMode(true) },
+                                    modifier = Modifier.testTag("mode_layer_button")
+                                )
+                                ModePillButton(
+                                    label = stringResource(R.string.view_mode_full_3d),
+                                    selected = !isLayerByLayerMode,
+                                    onClick = { onSetLayerByLayerMode(false) },
+                                    modifier = Modifier.testTag("mode_full3d_button")
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
+                        ) {
+                            Text(
+                                text = "${(zoomRatio * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
                             )
                         }
+
+                        if (hasCustomCamera) {
+                            FilledTonalIconButton(
+                                onClick = { resetSignal++ },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("reset_camera_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CenterFocusStrong,
+                                    contentDescription = stringResource(R.string.reset_zoom_desc),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            // Compact GMX character builder stage at the bottom of the viewer card
+            AnimatedVisibility(visible = homeAnimationEnabled) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_character_stage")
+                ) {
+                    HomeBuildingCharacterStage(enabled = homeAnimationEnabled)
                 }
             }
         }
@@ -479,9 +508,33 @@ private fun InteractiveLayerCanvas(
 }
 
 @Composable
+private fun ModePillButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) GmxDarkGreen else Color.Transparent,
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
 private fun EmptySchematicViewerCard(
     hasTexturePack: Boolean,
-    onImportClick: () -> Unit
+    homeAnimationEnabled: Boolean
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -494,7 +547,7 @@ private fun EmptySchematicViewerCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp),
+                .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Image(
@@ -503,10 +556,10 @@ private fun EmptySchematicViewerCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(170.dp)
+                    .height(145.dp)
                     .clip(RoundedCornerShape(14.dp))
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = stringResource(R.string.empty_home_title),
                 style = MaterialTheme.typography.titleLarge,
@@ -520,7 +573,7 @@ private fun EmptySchematicViewerCard(
                 textAlign = TextAlign.Center
             )
             if (!hasTexturePack) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
@@ -531,6 +584,14 @@ private fun EmptySchematicViewerCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            AnimatedVisibility(visible = homeAnimationEnabled) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    HomeBuildingCharacterStage(
+                        enabled = homeAnimationEnabled,
+                        modifier = Modifier.testTag("home_character_stage_empty")
                     )
                 }
             }

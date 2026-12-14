@@ -9,6 +9,8 @@ import com.example.data.db.SchematicEntity
 import com.example.data.prefs.UserPreferences
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.minecraft.render.LayerRenderer
+import com.example.minecraft.render.VoxelMeshBuilder
+import com.example.minecraft.render.VoxelMeshData
 import com.example.minecraft.schematic.SchematicParser
 import com.example.minecraft.textures.TexturePackManager
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +106,23 @@ class SchematicRepository(
             desiredTilePx = activePrefs.blockSizePx,
             showGrid = activePrefs.showBlockGrid,
             texturePackVersion = activePrefs.texturePackVersion
+        )
+    }
+
+    suspend fun build3DMeshForSchematic(
+        schematic: SchematicEntity,
+        singleLayerOnly: Boolean,
+        layerIndex: Int
+    ): VoxelMeshData = withContext(Dispatchers.Default) {
+        val binaryFile = File(schematicsDir, schematic.binaryFileName)
+        if (!binaryFile.exists()) {
+            throw IllegalStateException("Schematic data file missing from device storage")
+        }
+        VoxelMeshBuilder.buildMesh(
+            binaryFile = binaryFile,
+            texturePackManager = texturePackManager,
+            singleLayerOnly = singleLayerOnly,
+            layerIndex = layerIndex
         )
     }
 

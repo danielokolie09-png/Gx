@@ -198,6 +198,7 @@ fun GmxSchematicRoot(viewModel: MainViewModel = viewModel()) {
                                     schematicPicker.launch(arrayOf("*/*"))
                                 },
                                 onStepLayer = { delta -> viewModel.stepLayer(delta) },
+                                onSetLayerByLayerMode = { enabled -> viewModel.setLayerByLayerMode(enabled) },
                                 onToggleOverlay = { viewModel.toggleOverlayRunning() }
                             )
                         }
@@ -237,6 +238,8 @@ fun GmxSchematicRoot(viewModel: MainViewModel = viewModel()) {
                                     }
                                 },
                                 onToggleOverlayNow = { viewModel.toggleOverlayRunning() },
+                                onHomeAnimationChanged = { enabled -> viewModel.setHomeAnimationEnabled(enabled) },
+                                onOverlayAnimationChanged = { enabled -> viewModel.setOverlayAnimationEnabled(enabled) },
                                 onThemeSelected = { mode -> viewModel.setThemeMode(mode) },
                                 onBlockSizeChanged = { px -> viewModel.setBlockSizePx(px) },
                                 onShowGridChanged = { show -> viewModel.setShowBlockGrid(show) },

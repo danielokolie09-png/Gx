@@ -15,6 +15,12 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
+enum class BlockFace {
+    TOP,
+    SIDE,
+    BOTTOM
+}
+
 class TexturePackManager(private val context: Context) {
 
     private val packRootDir: File = File(context.filesDir, "texture_pack")
@@ -29,11 +35,11 @@ class TexturePackManager(private val context: Context) {
     @Volatile
     private var terrainTextureMap: Map<String, String> = emptyMap()
 
-    // blocks.json block -> texture key
+    // blocks.json block -> face-aware texture key ("block" or "block#up" / "block#side" / "block#down")
     @Volatile
     private var blocksJsonMap: Map<String, String> = emptyMap()
 
-    private val scaledBitmapCache = object : LruCache<String, Bitmap>(256) {}
+    private val scaledBitmapCache = object : LruCache<String, Bitmap>(384) {}
     private val solidColorCache = HashMap<Int, Bitmap>()
 
     init {
@@ -123,7 +129,6 @@ class TexturePackManager(private val context: Context) {
                                     }
                                 }
                                 val baseKey = relPath.substringAfterLast('/').removeSuffix(".png")
-                                // Prefer blocks/ textures over items/ if duplicate baseKey
                                 if (!filesMap.containsKey(baseKey) || relPath.startsWith("blocks/")) {
                                     filesMap[baseKey] = relPath
                                 }
@@ -171,8 +176,6 @@ class TexturePackManager(private val context: Context) {
     }
 
     private fun extractRelativeTexturePath(zipPath: String): String? {
-        // Support Mojang bedrock-samples (resource_pack/textures/blocks/...),
-        // standard Bedrock packs (textures/blocks/...), and Java packs (assets/minecraft/textures/block/...)
         val bedrockIdx = zipPath.indexOf("textures/blocks/")
         if (bedrockIdx >= 0) {
             return zipPath.substring(bedrockIdx + "textures/".length)
@@ -180,7 +183,6 @@ class TexturePackManager(private val context: Context) {
         val genericTexturesIdx = zipPath.indexOf("textures/")
         if (genericTexturesIdx >= 0) {
             val sub = zipPath.substring(genericTexturesIdx + "textures/".length)
-            // Keep blocks and relevant environment/entity textures; skip ui/font noise to keep storage fast
             if (sub.startsWith("blocks/") || sub.startsWith("block/") || !sub.contains('/')) {
                 return sub
             }
@@ -241,15 +243,18 @@ class TexturePackManager(private val context: Context) {
                 if (blockKey == "format_version") continue
                 val obj = root.optJSONObject(blockKey) ?: continue
                 val textures = obj.opt("textures")
-                val texName = when (textures) {
-                    is String -> textures
-                    is JSONObject -> textures.optString("up")
-                        .ifBlank { textures.optString("side") }
-                        .ifBlank { textures.optString("down") }
-                    else -> ""
-                }
-                if (texName.isNotBlank()) {
-                    result[blockKey] = texName.lowercase()
+                when (textures) {
+                    is String -> if (textures.isNotBlank()) result[blockKey] = textures.lowercase()
+                    is JSONObject -> {
+                        val up = textures.optString("up")
+                        val side = textures.optString("side")
+                        val down = textures.optString("down")
+                        if (up.isNotBlank()) result["$blockKey#top"] = up.lowercase()
+                        if (side.isNotBlank()) result["$blockKey#side"] = side.lowercase()
+                        if (down.isNotBlank()) result["$blockKey#bottom"] = down.lowercase()
+                        val fallback = up.ifBlank { side }.ifBlank { down }
+                        if (fallback.isNotBlank()) result[blockKey] = fallback.lowercase()
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -257,15 +262,18 @@ class TexturePackManager(private val context: Context) {
         return result
     }
 
-    fun getBlockBitmap(blockState: String, tilePx: Int): Bitmap {
-        val cacheKey = "${blockState}@$tilePx"
-        scaledBitmapCache.get(cacheKey)?.let { return it }
+    fun getBlockBitmap(blockState: String, tilePx: Int): Bitmap =
+        getBlockFaceBitmap(blockState, BlockFace.TOP, tilePx)
 
-        val resolvedPath = resolveTextureRelativePath(blockState)
+    fun getBlockFaceBitmap(blockState: String, face: BlockFace, tilePx: Int): Bitmap {
+        val cacheKey = "${blockState}_${face.name}@$tilePx"
+        scaledBitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+
+        val resolvedPath = resolveTextureRelativePath(blockState, face)
         if (resolvedPath != null) {
             val file = File(texturesDir, resolvedPath)
             if (file.exists()) {
-                val decoded = decodeAndScaleTexture(file, blockState, tilePx)
+                val decoded = decodeAndScaleTexture(file, blockState, face, tilePx)
                 if (decoded != null) {
                     scaledBitmapCache.put(cacheKey, decoded)
                     return decoded
@@ -275,17 +283,20 @@ class TexturePackManager(private val context: Context) {
 
         // Fallback: plain colored square for unmatched blocks or when no texture pack is loaded
         val color = BlockColorPalette.colorForBlock(blockState)
-        val fallback = getOrCreateSolidColorBitmap(color, tilePx)
-        return fallback
+        return getOrCreateSolidColorBitmap(color, tilePx)
     }
 
-    private fun decodeAndScaleTexture(file: File, blockState: String, tilePx: Int): Bitmap? {
+    private fun decodeAndScaleTexture(
+        file: File,
+        blockState: String,
+        face: BlockFace,
+        tilePx: Int
+    ): Bitmap? {
         return try {
             val opts = BitmapFactory.Options().apply {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-            // Animated strip textures in Minecraft are vertical (e.g. 16x512). Crop top square frame!
             val square = if (raw.height > raw.width && raw.width > 0) {
                 Bitmap.createBitmap(raw, 0, 0, raw.width, raw.width).also {
                     if (it !== raw) raw.recycle()
@@ -301,7 +312,7 @@ class TexturePackManager(private val context: Context) {
                 square
             }
 
-            if (shouldTintFoliage(file.name, blockState, scaled)) {
+            if (shouldTintFoliage(file.name, blockState, face, scaled)) {
                 tintBitmap(scaled, Color.rgb(124, 189, 107)).also {
                     scaled.recycle()
                 }
@@ -313,12 +324,17 @@ class TexturePackManager(private val context: Context) {
         }
     }
 
-    private fun shouldTintFoliage(fileName: String, blockState: String, bmp: Bitmap): Boolean {
+    private fun shouldTintFoliage(
+        fileName: String,
+        blockState: String,
+        face: BlockFace,
+        bmp: Bitmap
+    ): Boolean {
         val lower = fileName.lowercase()
         val isGrassOrLeaves = ("grass_top" in lower || "leaves" in lower || "foliage" in lower) &&
             "carried" !in lower
         if (!isGrassOrLeaves) return false
-        // Only tint if texture is actually grayscale (like Mojang bedrock-samples grass_top.png)
+        if ("grass" in blockState.lowercase() && face == BlockFace.BOTTOM) return false
         val px = bmp.getPixel(bmp.width / 2, bmp.height / 2)
         val r = Color.red(px)
         val g = Color.green(px)
@@ -339,7 +355,7 @@ class TexturePackManager(private val context: Context) {
     private fun getOrCreateSolidColorBitmap(color: Int, tilePx: Int): Bitmap {
         val key = color xor (tilePx shl 16)
         synchronized(solidColorCache) {
-            solidColorCache[key]?.let { return it }
+            solidColorCache[key]?.let { if (!it.isRecycled) return it }
             val bmp = Bitmap.createBitmap(tilePx, tilePx, Bitmap.Config.ARGB_8888)
             bmp.eraseColor(color)
             if (solidColorCache.size > 256) solidColorCache.clear()
@@ -348,7 +364,7 @@ class TexturePackManager(private val context: Context) {
         }
     }
 
-    private fun resolveTextureRelativePath(blockState: String): String? {
+    private fun resolveTextureRelativePath(blockState: String, face: BlockFace): String? {
         if (textureIndex.isEmpty()) return null
 
         val baseName = blockState.substringBefore('[').removePrefix("minecraft:").lowercase()
@@ -397,10 +413,13 @@ class TexturePackManager(private val context: Context) {
                     candidates.add("${wood}_planks")
                 }
                 "log" in baseName -> {
-                    candidates.add("log_${wood}_top")
-                    candidates.add("${wood}_log_top")
-                    candidates.add("log_$wood")
-                    candidates.add("${wood}_log")
+                    if (face == BlockFace.SIDE) {
+                        candidates.add("log_$wood")
+                        candidates.add("${wood}_log")
+                    } else {
+                        candidates.add("log_${wood}_top")
+                        candidates.add("${wood}_log_top")
+                    }
                 }
                 "leaves" in baseName -> {
                     candidates.add("leaves_$wood")
@@ -414,12 +433,30 @@ class TexturePackManager(private val context: Context) {
             candidates.add(stoneType)
         }
 
-        // 2. Direct & top-face preferences for top-down layer view
+        // 2. Face-aware block mappings (crucial for 3D realism)
         when (baseName) {
-            "grass_block", "grass" -> {
-                candidates.add("grass_carried")
-                candidates.add("grass_top")
-                candidates.add("grass_block_top")
+            "grass_block", "grass" -> when (face) {
+                BlockFace.TOP -> {
+                    candidates.add("grass_carried")
+                    candidates.add("grass_top")
+                    candidates.add("grass_block_top")
+                }
+                BlockFace.SIDE -> {
+                    candidates.add("grass_side_carried")
+                    candidates.add("grass_side")
+                    candidates.add("grass_block_side")
+                }
+                BlockFace.BOTTOM -> candidates.add("dirt")
+            }
+            "podzol" -> when (face) {
+                BlockFace.TOP -> candidates.add("dirt_podzol_top")
+                BlockFace.SIDE -> candidates.add("dirt_podzol_side")
+                BlockFace.BOTTOM -> candidates.add("dirt")
+            }
+            "mycelium" -> when (face) {
+                BlockFace.TOP -> candidates.add("mycelium_top")
+                BlockFace.SIDE -> candidates.add("mycelium_side")
+                BlockFace.BOTTOM -> candidates.add("dirt")
             }
             "oak_planks" -> { candidates.add("planks_oak"); candidates.add("oak_planks") }
             "spruce_planks" -> { candidates.add("planks_spruce"); candidates.add("spruce_planks") }
@@ -431,45 +468,85 @@ class TexturePackManager(private val context: Context) {
             "stone_bricks", "stonebrick" -> { candidates.add("stonebrick"); candidates.add("stone_bricks") }
             "mossy_stone_bricks" -> { candidates.add("stonebrick_mossy"); candidates.add("mossy_stone_bricks") }
             "cracked_stone_bricks" -> { candidates.add("stonebrick_cracked"); candidates.add("cracked_stone_bricks") }
-            "quartz_block" -> { candidates.add("quartz_block_top"); candidates.add("quartz_block") }
-            "crafting_table" -> { candidates.add("crafting_table_top"); candidates.add("crafting_table") }
-            "furnace" -> { candidates.add("furnace_top"); candidates.add("furnace_front_off") }
-            "tnt" -> { candidates.add("tnt_top"); candidates.add("tnt_side") }
-            "bookshelf" -> { candidates.add("bookshelf"); candidates.add("planks_oak") }
-            "sandstone" -> { candidates.add("sandstone_top"); candidates.add("sandstone_normal") }
-            "red_sandstone" -> { candidates.add("red_sandstone_top"); candidates.add("red_sandstone_normal") }
+            "quartz_block" -> when (face) {
+                BlockFace.TOP -> { candidates.add("quartz_block_top"); candidates.add("quartz_block") }
+                BlockFace.SIDE -> { candidates.add("quartz_block_side"); candidates.add("quartz_block") }
+                BlockFace.BOTTOM -> { candidates.add("quartz_block_bottom"); candidates.add("quartz_block_top") }
+            }
+            "crafting_table" -> when (face) {
+                BlockFace.TOP -> candidates.add("crafting_table_top")
+                BlockFace.SIDE -> { candidates.add("crafting_table_front"); candidates.add("crafting_table_side") }
+                BlockFace.BOTTOM -> { candidates.add("planks_oak"); candidates.add("oak_planks") }
+            }
+            "furnace" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("furnace_top")
+                BlockFace.SIDE -> { candidates.add("furnace_front_off"); candidates.add("furnace_side") }
+            }
+            "tnt" -> when (face) {
+                BlockFace.TOP -> candidates.add("tnt_top")
+                BlockFace.SIDE -> candidates.add("tnt_side")
+                BlockFace.BOTTOM -> candidates.add("tnt_bottom")
+            }
+            "bookshelf" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> { candidates.add("planks_oak"); candidates.add("oak_planks") }
+                BlockFace.SIDE -> candidates.add("bookshelf")
+            }
+            "sandstone" -> when (face) {
+                BlockFace.TOP -> candidates.add("sandstone_top")
+                BlockFace.SIDE -> candidates.add("sandstone_normal")
+                BlockFace.BOTTOM -> candidates.add("sandstone_bottom")
+            }
+            "red_sandstone" -> when (face) {
+                BlockFace.TOP -> candidates.add("red_sandstone_top")
+                BlockFace.SIDE -> candidates.add("red_sandstone_normal")
+                BlockFace.BOTTOM -> candidates.add("red_sandstone_bottom")
+            }
             "water", "flowing_water" -> { candidates.add("water_still"); candidates.add("water_placeholder") }
             "lava", "flowing_lava" -> { candidates.add("lava_still"); candidates.add("lava_placeholder") }
             "terracotta", "hardened_clay" -> { candidates.add("hardened_clay"); candidates.add("terracotta") }
-            "pumpkin" -> { candidates.add("pumpkin_top"); candidates.add("pumpkin_side") }
-            "jack_o_lantern", "lit_pumpkin" -> { candidates.add("pumpkin_face_on"); candidates.add("pumpkin_top") }
-            "melon", "melon_block" -> { candidates.add("melon_top"); candidates.add("melon_side") }
-            "hay_block" -> { candidates.add("hay_block_top"); candidates.add("hay_block_side") }
-            "bone_block" -> { candidates.add("bone_block_top"); candidates.add("bone_block_side") }
+            "pumpkin" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("pumpkin_top")
+                BlockFace.SIDE -> candidates.add("pumpkin_side")
+            }
+            "jack_o_lantern", "lit_pumpkin" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("pumpkin_top")
+                BlockFace.SIDE -> { candidates.add("pumpkin_face_on"); candidates.add("pumpkin_side") }
+            }
+            "melon", "melon_block" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("melon_top")
+                BlockFace.SIDE -> candidates.add("melon_side")
+            }
+            "hay_block" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("hay_block_top")
+                BlockFace.SIDE -> candidates.add("hay_block_side")
+            }
+            "bone_block" -> when (face) {
+                BlockFace.TOP, BlockFace.BOTTOM -> candidates.add("bone_block_top")
+                BlockFace.SIDE -> candidates.add("bone_block_side")
+            }
         }
 
-        // Handle Java dye_wool -> wool_colored_dye, dye_concrete -> concrete_dye, etc.
+        // Handle Java dye_wool / concrete / glass / terracotta / log / leaves / stairs / slab
         if (baseName.endsWith("_wool")) {
-            val d = baseName.removeSuffix("_wool")
-            candidates.add("wool_colored_$d")
+            candidates.add("wool_colored_${baseName.removeSuffix("_wool")}")
         } else if (baseName.endsWith("_concrete")) {
-            val d = baseName.removeSuffix("_concrete")
-            candidates.add("concrete_$d")
+            candidates.add("concrete_${baseName.removeSuffix("_concrete")}")
         } else if (baseName.endsWith("_concrete_powder")) {
-            val d = baseName.removeSuffix("_concrete_powder")
-            candidates.add("concrete_powder_$d")
+            candidates.add("concrete_powder_${baseName.removeSuffix("_concrete_powder")}")
         } else if (baseName.endsWith("_stained_glass")) {
-            val d = baseName.removeSuffix("_stained_glass")
-            candidates.add("glass_$d")
+            candidates.add("glass_${baseName.removeSuffix("_stained_glass")}")
         } else if (baseName.endsWith("_terracotta")) {
-            val d = baseName.removeSuffix("_terracotta")
-            candidates.add("hardened_clay_stained_$d")
+            candidates.add("hardened_clay_stained_${baseName.removeSuffix("_terracotta")}")
         } else if (baseName.endsWith("_log")) {
             val w = baseName.removeSuffix("_log")
             val bedrockWood = if (w == "dark_oak") "big_oak" else w
-            candidates.add("log_${bedrockWood}_top")
-            candidates.add("${w}_log_top")
-            candidates.add("log_$bedrockWood")
+            if (face == BlockFace.SIDE) {
+                candidates.add("log_$bedrockWood")
+                candidates.add("${w}_log")
+            } else {
+                candidates.add("log_${bedrockWood}_top")
+                candidates.add("${w}_log_top")
+            }
         } else if (baseName.endsWith("_leaves")) {
             val w = baseName.removeSuffix("_leaves")
             val bedrockWood = if (w == "dark_oak") "big_oak" else w
@@ -489,15 +566,27 @@ class TexturePackManager(private val context: Context) {
             candidates.add("${stem}s")
         }
 
-        // 3. Consult blocks.json -> terrain_texture.json
-        blocksJsonMap[baseName]?.let { texKey ->
+        // 3. Consult blocks.json -> terrain_texture.json (face-specific first)
+        val faceSuffix = when (face) {
+            BlockFace.TOP -> "#top"
+            BlockFace.SIDE -> "#side"
+            BlockFace.BOTTOM -> "#bottom"
+        }
+        (blocksJsonMap["$baseName$faceSuffix"] ?: blocksJsonMap[baseName])?.let { texKey ->
             terrainTextureMap[texKey]?.let { candidates.add(it) }
             candidates.add(texKey)
         }
         terrainTextureMap[baseName]?.let { candidates.add(it) }
 
-        // 4. Generic top / raw name fallbacks
-        candidates.add("${baseName}_top")
+        // 4. Generic face / raw name fallbacks
+        when (face) {
+            BlockFace.TOP -> candidates.add("${baseName}_top")
+            BlockFace.SIDE -> candidates.add("${baseName}_side")
+            BlockFace.BOTTOM -> {
+                candidates.add("${baseName}_bottom")
+                candidates.add("${baseName}_top")
+            }
+        }
         candidates.add(baseName)
         candidates.add("blocks/$baseName")
 

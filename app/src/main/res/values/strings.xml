@@ -11,13 +11,15 @@
     <string name="layer_label_format">Layer %1$d / %2$d</string>
     <string name="layer_up_desc">Next layer up</string>
     <string name="layer_down_desc">Previous layer down</string>
-    <string name="reset_zoom_desc">Reset zoom and pan</string>
+    <string name="reset_zoom_desc">Reset 3D camera</string>
     <string name="launch_overlay_desc">Open floating overlay</string>
     <string name="empty_home_title">No schematic loaded</string>
-    <string name="empty_home_subtitle">Import a .mcstructure, .litematic, .schem, .schematic, or .nbt file to inspect it layer by layer.</string>
+    <string name="empty_home_subtitle">Import a .mcstructure, .litematic, .schem, .schematic, or .nbt file to inspect it in 3D layer by layer.</string>
     <string name="texture_pack_tip">Tip: Import a Bedrock resource pack (.zip or .mcpack) in Settings for block textures.</string>
     <string name="importing_schematic">Converting schematic…</string>
-    <string name="rendering_layer">Rendering layer…</string>
+    <string name="rendering_layer">Building 3D mesh…</string>
+    <string name="view_mode_layer">Layer</string>
+    <string name="view_mode_full_3d">Full 3D</string>
 
     <!-- Library -->
     <string name="library_title">Schematic Library</string>
@@ -41,19 +43,24 @@
     <string name="overlay_subtitle">Float the current layer over Minecraft while building</string>
     <string name="overlay_launch_now">Show floating overlay now</string>
     <string name="overlay_stop_now">Hide floating overlay</string>
+    <string name="section_animations">Character Animations</string>
+    <string name="home_anim_title">Home Screen Building Animation</string>
+    <string name="home_anim_subtitle">Show the GMX character walking and placing a block on Home</string>
+    <string name="overlay_anim_title">Floating Overlay Character Animation</string>
+    <string name="overlay_anim_subtitle">Show the GMX character peeking from the overlay edge</string>
     <string name="section_appearance">Appearance</string>
     <string name="app_theme_label">App theme</string>
     <string name="theme_white">White</string>
     <string name="theme_black">Black</string>
     <string name="theme_grid">Grid</string>
     <string name="theme_dark_green">Dark green</string>
-    <string name="section_rendering">Layer Rendering</string>
+    <string name="section_rendering">3D &amp; Layer Rendering</string>
     <string name="block_size_label">Layer image size / zoom</string>
     <string name="block_grid_label">Block grid</string>
-    <string name="block_grid_subtitle">Draw grid lines over each layer image</string>
+    <string name="block_grid_subtitle">Draw grid lines over blocks in 3D and overlay</string>
     <string name="section_storage">Storage</string>
     <string name="clear_cache_btn">Clear cache</string>
-    <string name="clear_cache_subtitle">Free up storage used by rendered layer images</string>
+    <string name="clear_cache_subtitle">Free up storage used by rendered images</string>
     <string name="cache_cleared_msg">Rendered layer cache cleared</string>
 
     <!-- Overlay -->
